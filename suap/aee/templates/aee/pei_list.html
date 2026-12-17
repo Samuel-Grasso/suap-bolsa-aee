@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}PEIs — SUAP AEE{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center;">
+    <h1 style="margin: 0;">Planos Educacionais Individualizados (PEIs)</h1>
+    {% if pode_criar_pei %}
+        <a href="{% url 'aee:cadastrar_pei' %}" class="btn">+ Novo PEI</a>
+    {% endif %}
+</div>
+
+<table>
+    <thead>
+        <tr>
+            <th>Estudante</th>
+            <th>Período</th>
+            <th>Situação</th>
+            <th>Versão</th>
+            <th>Autor</th>
+            <th>Ações</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for pei in peis %}
+            <tr>
+                <td>{{ pei.estudante.nome }} ({{ pei.estudante.matricula }})</td>
+                <td>{{ pei.periodo }}</td>
+                <td>{{ pei.get_situacao_display }}</td>
+                <td>v{{ pei.versao }}</td>
+                <td>{{ pei.autor.username }}</td>
+                <td>
+                    <a href="{% url 'aee:detalhe_pei' pei.pk %}">Ver / Analisar</a>
+                </td>
+            </tr>
+        {% empty %}
+            <tr>
+                <td colspan="6">Nenhum PEI cadastrado.</td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}

@@ -30,6 +30,7 @@ class NecessidadeEspecifica(models.TextChoices):
 class StatusPEI(models.TextChoices):
     RASCUNHO = "RASCUNHO", "Rascunho"
     EM_ANALISE = "EM_ANALISE", "Em análise"
+    DEVOLVIDO = "DEVOLVIDO", "Devolvido"
     APROVADO = "APROVADO", "Aprovado"
     CONCLUIDO = "CONCLUIDO", "Concluído"
 
@@ -151,7 +152,7 @@ class HistoricoPEI(models.Model):
     class Meta:
         verbose_name = "Histórico de PEI"
         verbose_name_plural = "Históricos de PEI"
-        ordering = ["-data_hora"]
+        ordering = ["-data_hora", "-id"]
 
     def __str__(self):
         anterior = self.get_situacao_anterior_display() or "Inicial"

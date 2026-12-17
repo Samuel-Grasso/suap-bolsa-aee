@@ -17,4 +17,28 @@ urlpatterns = [
         views.inativar_estudante_view,
         name="inativar_estudante",
     ),
+    path("peis/", views.lista_peis, name="lista_peis"),
+    path("peis/novo/", views.cadastrar_pei, name="cadastrar_pei"),
+    path("peis/<int:pk>/", views.detalhe_pei, name="detalhe_pei"),
+    path("peis/<int:pk>/editar/", views.editar_pei, name="editar_pei"),
+    path(
+        "peis/<int:pk>/nova-versao/",
+        views.nova_versao_pei_view,
+        name="nova_versao_pei",
+    ),
+    path(
+        "peis/<int:pk>/enviar-analise/",
+        views.enviar_pei_para_analise_view,
+        name="enviar_pei_para_analise",
+    ),
+    path(
+        "peis/<int:pk>/aprovar/",
+        views.aprovar_pei_view,
+        name="aprovar_pei",
+    ),
+    path(
+        "peis/<int:pk>/devolver/",
+        views.devolver_pei_view,
+        name="devolver_pei",
+    ),
 ]
