@@ -5,8 +5,15 @@ from . import views
 app_name = "aee"
 
 urlpatterns = [
+    path("pos-login/", views.pos_login, name="pos_login"),
     path("", views.lista_estudantes, name="lista_estudantes"),
+    path("meus-estudantes/", views.meus_estudantes, name="meus_estudantes"),
     path("estudantes/novo/", views.cadastrar_estudante, name="cadastrar_estudante"),
+    path(
+        "estudantes/<int:pk>/",
+        views.detalhe_estudante,
+        name="detalhe_estudante",
+    ),
     path(
         "estudantes/<int:pk>/editar/",
         views.editar_estudante,
@@ -16,6 +23,11 @@ urlpatterns = [
         "estudantes/<int:pk>/inativar/",
         views.inativar_estudante_view,
         name="inativar_estudante",
+    ),
+    path(
+        "estudantes/<int:pk>/acompanhamentos/novo/",
+        views.registrar_acompanhamento_view,
+        name="registrar_acompanhamento",
     ),
     path("peis/", views.lista_peis, name="lista_peis"),
     path("peis/novo/", views.cadastrar_pei, name="cadastrar_pei"),

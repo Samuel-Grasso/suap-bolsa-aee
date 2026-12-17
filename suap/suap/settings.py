@@ -62,6 +62,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "aee.context_processors.perfis_usuario",
             ],
         },
     },
@@ -126,5 +127,5 @@ DEFAULT_FROM_EMAIL = "aee@suap.local"
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 
 LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "aee:lista_estudantes"
+LOGIN_REDIRECT_URL = "aee:pos_login"
 LOGOUT_REDIRECT_URL = "login"

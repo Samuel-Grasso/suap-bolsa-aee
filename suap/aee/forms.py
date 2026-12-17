@@ -1,7 +1,7 @@
 from django import forms
 from django.contrib.auth import get_user_model
 
-from .models import Estudante, PEI
+from .models import Acompanhamento, Estudante, PEI
 
 
 class EstudanteForm(forms.ModelForm):
@@ -102,3 +102,31 @@ class DevolverPEIForm(forms.Form):
                 "A justificativa é obrigatória para devolver o PEI."
             )
         return justificativa
+
+
+class AcompanhamentoForm(forms.ModelForm):
+    class Meta:
+        model = Acompanhamento
+        fields = ["data", "orientacao_pedagogica", "observacao_sigilosa"]
+        widgets = {
+            "data": forms.DateInput(
+                format="%Y-%m-%d",
+                attrs={"type": "date"},
+            ),
+            "orientacao_pedagogica": forms.Textarea(
+                attrs={
+                    "rows": 4,
+                    "placeholder": "Orientações pedagógicas visíveis aos docentes vinculados...",
+                }
+            ),
+            "observacao_sigilosa": forms.Textarea(
+                attrs={
+                    "rows": 4,
+                    "placeholder": "Informações sigilosas restritas à equipe/coordenação AEE (opcional)...",
+                }
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["data"].input_formats = ["%Y-%m-%d"]

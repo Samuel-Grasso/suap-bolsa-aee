@@ -7,7 +7,13 @@ from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from .forms import DevolverPEIForm, EstudanteForm, PEIEditForm, PEIForm
+from .forms import (
+    AcompanhamentoForm,
+    DevolverPEIForm,
+    EstudanteForm,
+    PEIEditForm,
+    PEIForm,
+)
 from .models import Estudante, NecessidadeEspecifica, PEI, StatusPEI
 from .services import (
     aprovar_pei,
@@ -17,13 +23,19 @@ from .services import (
     devolver_pei,
     enviar_pei_para_analise,
     inativar_estudante,
+    listar_acompanhamentos_para_usuario,
     listar_estudantes,
+    listar_estudantes_do_docente,
     listar_peis,
+    obter_estudante_para_visualizacao,
     pertence_coordenacao_aee,
+    pertence_docente,
     pertence_equipe_aee,
     pode_criar_nova_versao_pei,
     pode_editar_pei,
+    pode_ver_observacao_sigilosa,
     pode_visualizar_peis,
+    registrar_acompanhamento,
     salvar_estudante,
 )
 
@@ -54,6 +66,19 @@ def coordenacao_aee_required(view_func):
     return _wrapped_view
 
 
+def docente_required(view_func):
+    @login_required
+    @wraps(view_func)
+    def _wrapped_view(request, *args, **kwargs):
+        if not pertence_docente(request.user):
+            raise PermissionDenied(
+                "Acesso permitido somente para usuários do grupo docente."
+            )
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped_view
+
+
 def visualizacao_pei_required(view_func):
     @login_required
     @wraps(view_func)
@@ -65,6 +90,17 @@ def visualizacao_pei_required(view_func):
         return view_func(request, *args, **kwargs)
 
     return _wrapped_view
+
+
+@login_required
+def pos_login(request):
+    if pertence_equipe_aee(request.user):
+        return redirect("aee:lista_estudantes")
+    if pertence_coordenacao_aee(request.user):
+        return redirect("aee:lista_peis")
+    if pertence_docente(request.user):
+        return redirect("aee:meus_estudantes")
+    raise PermissionDenied("Usuário sem perfil de acesso no módulo AEE.")
 
 
 @equipe_aee_required
@@ -95,6 +131,90 @@ def lista_estudantes(request):
         "querystring": querystring,
     }
     return render(request, "aee/estudante_list.html", contexto)
+
+
+@docente_required
+def meus_estudantes(request):
+    estudantes = listar_estudantes_do_docente(request.user)
+    return render(
+        request,
+        "aee/meus_estudantes.html",
+        {"estudantes": estudantes},
+    )
+
+
+def _contexto_detalhe_estudante(request, estudante, acompanhamento_form=None):
+    pode_ver_sigilo = pode_ver_observacao_sigilosa(request.user)
+    pode_registrar = pertence_equipe_aee(request.user)
+    return {
+        "estudante": estudante,
+        "acompanhamentos": listar_acompanhamentos_para_usuario(
+            estudante, request.user
+        ),
+        "pode_ver_sigilo": pode_ver_sigilo,
+        "pode_registrar_acompanhamento": pode_registrar,
+        "pode_gerenciar_estudante": pode_registrar,
+        "eh_docente": pertence_docente(request.user),
+        "acompanhamento_form": (
+            acompanhamento_form or AcompanhamentoForm()
+            if pode_registrar
+            else None
+        ),
+    }
+
+
+@login_required
+def detalhe_estudante(request, pk):
+    estudante = obter_estudante_para_visualizacao(request.user, pk)
+    return render(
+        request,
+        "aee/estudante_detail.html",
+        _contexto_detalhe_estudante(request, estudante),
+    )
+
+
+@equipe_aee_required
+def registrar_acompanhamento_view(request, pk):
+    estudante = get_object_or_404(Estudante, pk=pk)
+
+    if request.method == "POST":
+        form = AcompanhamentoForm(request.POST)
+        if form.is_valid():
+            try:
+                registrar_acompanhamento(
+                    estudante=estudante,
+                    data=form.cleaned_data["data"],
+                    orientacao_pedagogica=form.cleaned_data[
+                        "orientacao_pedagogica"
+                    ],
+                    observacao_sigilosa=form.cleaned_data[
+                        "observacao_sigilosa"
+                    ],
+                    autor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc)
+            else:
+                messages.success(
+                    request,
+                    "Acompanhamento registrado com sucesso.",
+                )
+                return redirect("aee:detalhe_estudante", pk=estudante.pk)
+
+        return render(
+            request,
+            "aee/estudante_detail.html",
+            _contexto_detalhe_estudante(
+                request, estudante, acompanhamento_form=form
+            ),
+        )
+
+    form = AcompanhamentoForm()
+    return render(
+        request,
+        "aee/acompanhamento_form.html",
+        {"form": form, "estudante": estudante},
+    )
 
 
 @equipe_aee_required

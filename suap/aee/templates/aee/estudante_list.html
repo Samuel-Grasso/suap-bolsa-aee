@@ -60,6 +60,7 @@
                     {% endif %}
                 </td>
                 <td style="white-space: nowrap;">
+                    <a href="{% url 'aee:detalhe_estudante' estudante.pk %}">Ver</a> |
                     <a href="{% url 'aee:editar_estudante' estudante.pk %}">Editar</a>
                     {% if estudante.ativo %}
                         |

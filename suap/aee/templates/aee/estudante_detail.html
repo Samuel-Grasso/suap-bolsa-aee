@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}{{ estudante.nome }} — SUAP AEE{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center;">
+    <h1 style="margin: 0;">{{ estudante.nome }}</h1>
+    <div style="display: flex; gap: 8px;">
+        {% if pode_gerenciar_estudante %}
+            <a href="{% url 'aee:editar_estudante' estudante.pk %}" class="btn btn-sec">Editar Estudante</a>
+            <a href="{% url 'aee:lista_estudantes' %}" class="btn btn-sec">Voltar</a>
+        {% elif eh_docente %}
+            <a href="{% url 'aee:meus_estudantes' %}" class="btn btn-sec">Meus Estudantes</a>
+        {% else %}
+            <a href="{% url 'aee:lista_peis' %}" class="btn btn-sec">Voltar para PEIs</a>
+        {% endif %}
+    </div>
+</div>
+
+<div style="margin-top: 16px; padding: 14px; background: #f8f9fa; border: 1px solid #ddd; border-radius: 4px;">
+    <p><strong>Matrícula:</strong> {{ estudante.matricula }}</p>
+    <p><strong>Curso:</strong> {{ estudante.curso }}</p>
+    <p><strong>Necessidade Específica:</strong> {{ estudante.get_necessidade_display }}</p>
+    <p><strong>Status:</strong> {% if estudante.ativo %}Ativo{% else %}Inativo{% endif %}</p>
+</div>
+
+{% if pode_registrar_acompanhamento %}
+    <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #ddd;">
+        <h2>Registrar Acompanhamento</h2>
+        <form method="post" action="{% url 'aee:registrar_acompanhamento' estudante.pk %}">
+            {% csrf_token %}
+            {% if acompanhamento_form.non_field_errors %}
+                <div class="errorlist">{{ acompanhamento_form.non_field_errors }}</div>
+            {% endif %}
+            {% for field in acompanhamento_form %}
+                <div class="field">
+                    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                    {{ field }}
+                    {{ field.errors }}
+                </div>
+            {% endfor %}
+            <button type="submit" class="btn">Registrar Acompanhamento</button>
+        </form>
+    </div>
+{% endif %}
+
+<div style="margin-top: 28px;">
+    <h2>Acompanhamentos</h2>
+    {% if acompanhamentos %}
+        {% for acompanhamento in acompanhamentos %}
+            <div style="margin-bottom: 14px; padding: 14px; border: 1px solid #ddd; border-radius: 4px;">
+                <p style="margin-top: 0;">
+                    <strong>Data:</strong> {{ acompanhamento.data|date:"d/m/Y" }} |
+                    <strong>Autor:</strong> {{ acompanhamento.autor.username }}
+                </p>
+                <p>
+                    <strong>Orientação Pedagógica:</strong><br>
+                    {{ acompanhamento.orientacao_pedagogica|linebreaksbr }}
+                </p>
+                {% if pode_ver_sigilo %}
+                    <p style="margin-bottom: 0; padding: 10px; background: #fff8e1; border-left: 3px solid #f59f00;">
+                        <strong>Observação Sigilosa (restrita AEE):</strong><br>
+                        {{ acompanhamento.observacao_sigilosa|default:"—"|linebreaksbr }}
+                    </p>
+                {% endif %}
+            </div>
+        {% endfor %}
+    {% else %}
+        <p>Nenhum acompanhamento registrado para este estudante.</p>
+    {% endif %}
+</div>
+{% endblock %}

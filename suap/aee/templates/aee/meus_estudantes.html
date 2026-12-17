@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Meus Estudantes — SUAP AEE{% endblock %}
+
+{% block content %}
+<h1>Meus Estudantes</h1>
+
+<table>
+    <thead>
+        <tr>
+            <th>Matrícula</th>
+            <th>Nome</th>
+            <th>Curso</th>
+            <th>Necessidade</th>
+            <th>Status</th>
+            <th>Ações</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for estudante in estudantes %}
+            <tr>
+                <td>{{ estudante.matricula }}</td>
+                <td>{{ estudante.nome }}</td>
+                <td>{{ estudante.curso }}</td>
+                <td>{{ estudante.get_necessidade_display }}</td>
+                <td>
+                    {% if estudante.ativo %}
+                        <span class="badge-ativo">Ativo</span>
+                    {% else %}
+                        <span class="badge-inativo">Inativo</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <a href="{% url 'aee:detalhe_estudante' estudante.pk %}">Ver acompanhamentos</a>
+                </td>
+            </tr>
+        {% empty %}
+            <tr>
+                <td colspan="6">Nenhum estudante vinculado a você.</td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}
