@@ -6,6 +6,7 @@ app_name = "aee"
 
 urlpatterns = [
     path("pos-login/", views.pos_login, name="pos_login"),
+    path("painel/", views.painel_equipe, name="painel_equipe"),
     path("", views.lista_estudantes, name="lista_estudantes"),
     path("meus-estudantes/", views.meus_estudantes, name="meus_estudantes"),
     path("estudantes/novo/", views.cadastrar_estudante, name="cadastrar_estudante"),

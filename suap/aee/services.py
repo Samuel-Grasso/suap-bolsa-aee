@@ -1,6 +1,6 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Max, Q
 from django.shortcuts import get_object_or_404
 
 from .models import Acompanhamento, Estudante, HistoricoPEI, PEI, StatusPEI
@@ -33,6 +33,10 @@ def pertence_docente(user):
 
 
 def pode_visualizar_peis(user):
+    return pertence_equipe_aee(user) or pertence_coordenacao_aee(user)
+
+
+def pode_acessar_painel(user):
     return pertence_equipe_aee(user) or pertence_coordenacao_aee(user)
 
 
@@ -76,6 +80,18 @@ def listar_estudantes(busca="", necessidade="", incluir_inativos=False):
         queryset = queryset.filter(necessidade=necessidade)
 
     return queryset.distinct()
+
+
+def listar_estudantes_painel():
+    return (
+        Estudante.objects.filter(ativo=True, acompanhamentos__isnull=False)
+        .annotate(
+            total_acompanhamentos=Count("acompanhamentos", distinct=True),
+            ultimo_acompanhamento=Max("acompanhamentos__data"),
+        )
+        .prefetch_related("docentes")
+        .order_by("-ultimo_acompanhamento", "nome")
+    )
 
 
 def listar_estudantes_do_docente(user):
