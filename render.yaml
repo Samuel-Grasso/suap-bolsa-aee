@@ -1,0 +1,26 @@
+databases:
+  - name: suap-aee-db
+    databaseName: suap_aee
+    user: suap_aee_user
+    plan: free
+
+services:
+  - type: web
+    name: suap-bolsa-aee
+    runtime: python
+    plan: free
+    buildCommand: "bash build.sh"
+    startCommand: "gunicorn --chdir suap suap.wsgi:application"
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: WEB_CONCURRENCY
+        value: "2"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: suap-aee-db
+          property: connectionString
