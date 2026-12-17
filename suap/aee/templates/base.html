@@ -28,11 +28,24 @@
 <body>
     <header>
         <div style="display: flex; align-items: center; gap: 20px;">
-            <a href="{% url 'aee:lista_estudantes' %}">SUAP — Módulo AEE</a>
+            {% if is_docente and not is_equipe_aee and not is_coordenacao_aee %}
+                <a href="{% url 'aee:meus_estudantes' %}">SUAP — Módulo AEE</a>
+            {% elif is_coordenacao_aee and not is_equipe_aee %}
+                <a href="{% url 'aee:lista_peis' %}">SUAP — Módulo AEE</a>
+            {% else %}
+                <a href="{% url 'aee:lista_estudantes' %}">SUAP — Módulo AEE</a>
+            {% endif %}
             {% if user.is_authenticated %}
                 <nav style="display: flex; gap: 14px; font-size: 14px;">
-                    <a href="{% url 'aee:lista_estudantes' %}">Estudantes</a>
-                    <a href="{% url 'aee:lista_peis' %}">PEIs</a>
+                    {% if is_equipe_aee %}
+                        <a href="{% url 'aee:lista_estudantes' %}">Estudantes</a>
+                    {% endif %}
+                    {% if is_docente %}
+                        <a href="{% url 'aee:meus_estudantes' %}">Meus Estudantes</a>
+                    {% endif %}
+                    {% if pode_ver_peis %}
+                        <a href="{% url 'aee:lista_peis' %}">PEIs</a>
+                    {% endif %}
                 </nav>
             {% endif %}
         </div>

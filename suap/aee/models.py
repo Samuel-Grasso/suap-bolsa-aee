@@ -16,6 +16,13 @@ def validar_data_nascimento(value):
         raise ValidationError("A data de nascimento não pode ser uma data futura.")
 
 
+def validar_data_acompanhamento(value):
+    if value > timezone.localdate():
+        raise ValidationError(
+            "A data do acompanhamento não pode ser uma data futura."
+        )
+
+
 class NecessidadeEspecifica(models.TextChoices):
     TEA = "TEA", "Transtorno do Espectro Autista (TEA)"
     TDAH = "TDAH", "Transtorno do Déficit de Atenção com Hiperatividade (TDAH)"
@@ -166,7 +173,10 @@ class Acompanhamento(models.Model):
         related_name="acompanhamentos",
         verbose_name="Estudante",
     )
-    data = models.DateField(verbose_name="Data do Acompanhamento")
+    data = models.DateField(
+        validators=[validar_data_acompanhamento],
+        verbose_name="Data do Acompanhamento",
+    )
     autor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,

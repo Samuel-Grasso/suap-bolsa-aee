@@ -1,3 +1,4 @@
+from datetime import timedelta
 from io import StringIO
 
 from django.contrib.auth import get_user_model
@@ -5,8 +6,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
-from .models import Estudante, HistoricoPEI, PEI, StatusPEI
+from .models import Acompanhamento, Estudante, HistoricoPEI, PEI, StatusPEI
 from .services import (
     aprovar_pei,
     atualizar_pei,
@@ -14,6 +16,7 @@ from .services import (
     criar_pei,
     devolver_pei,
     enviar_pei_para_analise,
+    registrar_acompanhamento,
 )
 
 
@@ -439,3 +442,207 @@ class TramitacaoPEITestCase(TestCase):
         # Clicar "Nova versão" de novo na v1 enquanto v2 existe é recusado
         with self.assertRaises(ValidationError):
             criar_nova_versao_pei(self.pei, self.aee1)
+
+
+class AcompanhamentoSigiloTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("popular_dados", stdout=StringIO())
+        User = get_user_model()
+        cls.aee1 = User.objects.get(username="aee1")
+        cls.coord1 = User.objects.get(username="coord1")
+        cls.prof1 = User.objects.get(username="prof1")
+        cls.prof2 = User.objects.get(username="prof2")
+        cls.estudante_prof1 = Estudante.objects.get(matricula="20261014040001")
+        cls.estudante_prof2 = Estudante.objects.get(matricula="20261014040002")
+
+    def test_equipe_registra_acompanhamento_com_autor_automatico(self):
+        hoje = timezone.localdate()
+        self.client.force_login(self.aee1)
+        resp = self.client.post(
+            reverse(
+                "aee:registrar_acompanhamento",
+                args=[self.estudante_prof1.pk],
+            ),
+            {
+                "data": hoje.isoformat(),
+                "orientacao_pedagogica": "Usar apoio visual nas explicações.",
+                "observacao_sigilosa": "Relato clínico confidencial da família.",
+            },
+        )
+        self.assertRedirects(
+            resp,
+            reverse("aee:detalhe_estudante", args=[self.estudante_prof1.pk]),
+        )
+
+        acomp = Acompanhamento.objects.get(estudante=self.estudante_prof1)
+        self.assertEqual(acomp.autor, self.aee1)
+        self.assertEqual(acomp.data, hoje)
+
+        # Equipe vê tanto a orientação quanto a observação sigilosa
+        detalhe = self.client.get(
+            reverse("aee:detalhe_estudante", args=[self.estudante_prof1.pk])
+        )
+        self.assertContains(detalhe, "Usar apoio visual nas explicações.")
+        self.assertContains(detalhe, "Relato clínico confidencial da família.")
+
+    def test_data_futura_rejeitada_no_form_e_no_service(self):
+        amanha = timezone.localdate() + timedelta(days=1)
+        self.client.force_login(self.aee1)
+        resp = self.client.post(
+            reverse(
+                "aee:registrar_acompanhamento",
+                args=[self.estudante_prof1.pk],
+            ),
+            {
+                "data": amanha.isoformat(),
+                "orientacao_pedagogica": "Orientação futura inválida.",
+                "observacao_sigilosa": "",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(
+            resp,
+            "A data do acompanhamento não pode ser uma data futura.",
+        )
+        self.assertEqual(Acompanhamento.objects.count(), 0)
+
+        with self.assertRaises(ValidationError):
+            registrar_acompanhamento(
+                estudante=self.estudante_prof1,
+                data=amanha,
+                orientacao_pedagogica="Orientação futura",
+                autor=self.aee1,
+            )
+
+    def test_somente_equipe_aee_pode_registrar_acompanhamento(self):
+        hoje = timezone.localdate()
+        for usuario in (self.coord1, self.prof1, self.prof2):
+            self.client.force_login(usuario)
+            resp = self.client.post(
+                reverse(
+                    "aee:registrar_acompanhamento",
+                    args=[self.estudante_prof1.pk],
+                ),
+                {
+                    "data": hoje.isoformat(),
+                    "orientacao_pedagogica": "Tentativa indevida",
+                    "observacao_sigilosa": "",
+                },
+            )
+            self.assertEqual(resp.status_code, 403)
+            with self.assertRaises(PermissionDenied):
+                registrar_acompanhamento(
+                    estudante=self.estudante_prof1,
+                    data=hoje,
+                    orientacao_pedagogica="Tentativa indevida",
+                    autor=usuario,
+                )
+
+    def test_pagina_estudante_lista_acompanhamentos_do_mais_recente_ao_mais_antigo(
+        self,
+    ):
+        hoje = timezone.localdate()
+        registrar_acompanhamento(
+            estudante=self.estudante_prof1,
+            data=hoje - timedelta(days=10),
+            orientacao_pedagogica="ACOMP_ANTIGO",
+            autor=self.aee1,
+        )
+        registrar_acompanhamento(
+            estudante=self.estudante_prof1,
+            data=hoje,
+            orientacao_pedagogica="ACOMP_RECENTE",
+            autor=self.aee1,
+        )
+        registrar_acompanhamento(
+            estudante=self.estudante_prof1,
+            data=hoje - timedelta(days=5),
+            orientacao_pedagogica="ACOMP_INTERMEDIARIO",
+            autor=self.aee1,
+        )
+
+        self.client.force_login(self.prof1)
+        resp = self.client.get(
+            reverse("aee:detalhe_estudante", args=[self.estudante_prof1.pk])
+        )
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        pos_recente = html.index("ACOMP_RECENTE")
+        pos_intermediario = html.index("ACOMP_INTERMEDIARIO")
+        pos_antigo = html.index("ACOMP_ANTIGO")
+        self.assertTrue(pos_recente < pos_intermediario < pos_antigo)
+
+    def test_docente_vinculado_ve_orientacao_e_nao_ve_sigilo_no_html(self):
+        hoje = timezone.localdate()
+        segredo = "DIAGNOSTICO_SIGILOSO_NAO_EXIBIR_12345"
+        orientacao = "Permitir pausas curtas durante a aula."
+        registrar_acompanhamento(
+            estudante=self.estudante_prof1,
+            data=hoje,
+            orientacao_pedagogica=orientacao,
+            observacao_sigilosa=segredo,
+            autor=self.aee1,
+        )
+
+        self.client.force_login(self.prof1)
+        resp_lista = self.client.get(reverse("aee:meus_estudantes"))
+        self.assertEqual(resp_lista.status_code, 200)
+        self.assertContains(resp_lista, self.estudante_prof1.nome)
+        self.assertNotContains(resp_lista, self.estudante_prof2.nome)
+
+        resp_detalhe = self.client.get(
+            reverse("aee:detalhe_estudante", args=[self.estudante_prof1.pk])
+        )
+        self.assertEqual(resp_detalhe.status_code, 200)
+        html = resp_detalhe.content.decode("utf-8")
+        self.assertIn(orientacao, html)
+        self.assertNotIn(segredo, html)
+        self.assertNotIn("Observação Sigilosa", html)
+
+    def test_docente_nao_vinculado_recebe_403_mesmo_digitando_url(self):
+        self.client.force_login(self.prof1)
+        resp = self.client.get(
+            reverse("aee:detalhe_estudante", args=[self.estudante_prof2.pk])
+        )
+        self.assertEqual(resp.status_code, 403)
+
+        self.client.force_login(self.prof2)
+        resp2 = self.client.get(
+            reverse("aee:detalhe_estudante", args=[self.estudante_prof1.pk])
+        )
+        self.assertEqual(resp2.status_code, 403)
+
+    def test_login_docente_redireciona_e_mostra_apenas_meus_estudantes(self):
+        resp_login = self.client.post(
+            reverse("login"),
+            {"username": "prof1", "password": "prova123"},
+            follow=True,
+        )
+        self.assertRedirects(
+            resp_login,
+            reverse("aee:meus_estudantes"),
+        )
+        html = resp_login.content.decode("utf-8")
+        self.assertIn("Meus Estudantes", html)
+        self.assertNotIn(f'href="{reverse("aee:lista_peis")}"', html)
+        self.assertNotIn(f'href="{reverse("aee:lista_estudantes")}"', html)
+
+    def test_pos_login_redireciona_cada_perfil(self):
+        self.client.force_login(self.aee1)
+        self.assertRedirects(
+            self.client.get(reverse("aee:pos_login")),
+            reverse("aee:lista_estudantes"),
+        )
+
+        self.client.force_login(self.coord1)
+        self.assertRedirects(
+            self.client.get(reverse("aee:pos_login")),
+            reverse("aee:lista_peis"),
+        )
+
+        self.client.force_login(self.prof1)
+        self.assertRedirects(
+            self.client.get(reverse("aee:pos_login")),
+            reverse("aee:meus_estudantes"),
+        )

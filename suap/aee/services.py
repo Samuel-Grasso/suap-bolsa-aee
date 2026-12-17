@@ -1,12 +1,14 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 
-from .models import Estudante, HistoricoPEI, PEI, StatusPEI
+from .models import Acompanhamento, Estudante, HistoricoPEI, PEI, StatusPEI
 
 
 GRUPO_EQUIPE_AEE = "equipe_aee"
 GRUPO_COORDENACAO_AEE = "coordenacao_aee"
+GRUPO_DOCENTE = "docente"
 
 
 def pertence_equipe_aee(user):
@@ -23,7 +25,18 @@ def pertence_coordenacao_aee(user):
     )
 
 
+def pertence_docente(user):
+    return (
+        user.is_authenticated
+        and user.groups.filter(name=GRUPO_DOCENTE).exists()
+    )
+
+
 def pode_visualizar_peis(user):
+    return pertence_equipe_aee(user) or pertence_coordenacao_aee(user)
+
+
+def pode_ver_observacao_sigilosa(user):
     return pertence_equipe_aee(user) or pertence_coordenacao_aee(user)
 
 
@@ -63,6 +76,66 @@ def listar_estudantes(busca="", necessidade="", incluir_inativos=False):
         queryset = queryset.filter(necessidade=necessidade)
 
     return queryset.distinct()
+
+
+def listar_estudantes_do_docente(user):
+    if not pertence_docente(user):
+        raise PermissionDenied("Acesso permitido somente para docentes.")
+    return Estudante.objects.filter(docentes=user).prefetch_related("docentes")
+
+
+def obter_estudante_para_visualizacao(user, pk):
+    estudante = get_object_or_404(
+        Estudante.objects.prefetch_related("docentes"),
+        pk=pk,
+    )
+
+    if pertence_equipe_aee(user) or pertence_coordenacao_aee(user):
+        return estudante
+
+    if pertence_docente(user) and estudante.docentes.filter(pk=user.pk).exists():
+        return estudante
+
+    raise PermissionDenied(
+        "Você não tem permissão para acessar os dados deste estudante."
+    )
+
+
+def listar_acompanhamentos_para_usuario(estudante, user):
+    queryset = (
+        Acompanhamento.objects.filter(estudante=estudante)
+        .select_related("autor")
+        .order_by("-data", "-id")
+    )
+    if not pode_ver_observacao_sigilosa(user):
+        queryset = queryset.defer("observacao_sigilosa")
+    return queryset
+
+
+@transaction.atomic
+def registrar_acompanhamento(
+    *,
+    estudante,
+    data,
+    orientacao_pedagogica,
+    observacao_sigilosa="",
+    autor,
+):
+    if not pertence_equipe_aee(autor):
+        raise PermissionDenied(
+            "Somente a equipe AEE pode registrar acompanhamentos."
+        )
+
+    acompanhamento = Acompanhamento(
+        estudante=estudante,
+        data=data,
+        autor=autor,
+        orientacao_pedagogica=orientacao_pedagogica,
+        observacao_sigilosa=observacao_sigilosa or "",
+    )
+    acompanhamento.full_clean()
+    acompanhamento.save()
+    return acompanhamento
 
 
 @transaction.atomic
