@@ -128,3 +128,7 @@ MAILERS = {
 }
 
 DEFAULT_FROM_EMAIL = "aee@suap.local"
+
+LOGIN_URL = "login"
+LOGIN_REDIRECT_URL = "aee:lista_estudantes"
+LOGOUT_REDIRECT_URL = "login"
