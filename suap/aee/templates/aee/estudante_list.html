@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block title %}Estudantes — SUAP AEE{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center;">
+    <h1 style="margin: 0;">Estudantes AEE</h1>
+    {% if pode_gerenciar %}
+        <a href="{% url 'aee:cadastrar_estudante' %}" class="btn">+ Novo Estudante</a>
+    {% endif %}
+</div>
+
+<form method="get" style="margin-top: 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+    <input type="text" name="q" value="{{ busca }}" placeholder="Buscar por nome, matrícula ou curso..." style="padding: 7px; width: 280px;">
+    <label>
+        <input type="checkbox" name="ativos" value="1" {% if somente_ativos %}checked{% endif %}>
+        Somente ativos
+    </label>
+    <button type="submit" class="btn">Filtrar</button>
+    {% if busca or somente_ativos %}
+        <a href="{% url 'aee:lista_estudantes' %}" class="btn btn-sec">Limpar</a>
+    {% endif %}
+</form>
+
+<table>
+    <thead>
+        <tr>
+            <th>Matrícula</th>
+            <th>Nome</th>
+            <th>Curso</th>
+            <th>Necessidade</th>
+            <th>Docentes</th>
+            <th>Status</th>
+            {% if pode_gerenciar %}
+                <th>Ações</th>
+            {% endif %}
+        </tr>
+    </thead>
+    <tbody>
+        {% for estudante in estudantes %}
+            <tr>
+                <td>{{ estudante.matricula }}</td>
+                <td>{{ estudante.nome }}</td>
+                <td>{{ estudante.curso }}</td>
+                <td>{{ estudante.get_necessidade_display }}</td>
+                <td>
+                    {% for docente in estudante.docentes.all %}
+                        {{ docente.username }}{% if not forloop.last %}, {% endif %}
+                    {% empty %}
+                        —
+                    {% endfor %}
+                </td>
+                <td>
+                    {% if estudante.ativo %}
+                        <span class="badge-ativo">Ativo</span>
+                    {% else %}
+                        <span class="badge-inativo">Inativo</span>
+                    {% endif %}
+                </td>
+                {% if pode_gerenciar %}
+                    <td>
+                        <a href="{% url 'aee:editar_estudante' estudante.pk %}">Editar</a>
+                    </td>
+                {% endif %}
+            </tr>
+        {% empty %}
+            <tr>
+                <td colspan="{% if pode_gerenciar %}7{% else %}6{% endif %}">Nenhum estudante encontrado.</td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}
