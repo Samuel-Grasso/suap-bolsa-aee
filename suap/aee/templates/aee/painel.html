@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+
+{% block title %}Painel da Equipe AEE — SUAP AEE{% endblock %}
+
+{% block content %}
+<h1>Painel da Equipe AEE</h1>
+<p id="descricao-painel">
+    Estudantes ativos com acompanhamentos registrados ({{ total_estudantes }}).
+</p>
+
+<section aria-labelledby="titulo-tabela-painel">
+    <h2 id="titulo-tabela-painel">Estudantes em Acompanhamento</h2>
+    <table aria-describedby="descricao-painel">
+        <caption style="text-align: left; margin-bottom: 8px; font-weight: bold;">
+            Lista de estudantes ativos com acompanhamentos no AEE
+        </caption>
+        <thead>
+            <tr>
+                <th scope="col">Matrícula</th>
+                <th scope="col">Estudante</th>
+                <th scope="col">Curso</th>
+                <th scope="col">Necessidade</th>
+                <th scope="col">Acompanhamentos</th>
+                <th scope="col">Último acompanhamento</th>
+                <th scope="col">Docentes</th>
+                <th scope="col">Ações</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for estudante in estudantes %}
+                <tr>
+                    <td>{{ estudante.matricula }}</td>
+                    <td>{{ estudante.nome }}</td>
+                    <td>{{ estudante.curso }}</td>
+                    <td>{{ estudante.get_necessidade_display }}</td>
+                    <td>{{ estudante.total_acompanhamentos }}</td>
+                    <td>{{ estudante.ultimo_acompanhamento|date:"d/m/Y" }}</td>
+                    <td>
+                        {% for docente in estudante.docentes.all %}
+                            {{ docente.username }}{% if not forloop.last %}, {% endif %}
+                        {% empty %}
+                            —
+                        {% endfor %}
+                    </td>
+                    <td>
+                        <a href="{% url 'aee:detalhe_estudante' estudante.pk %}" aria-label="Ver acompanhamentos de {{ estudante.nome }}">Ver detalhes</a>
+                    </td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="8">Nenhum estudante ativo com acompanhamentos registrados.</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endblock %}

@@ -6,14 +6,17 @@
     <title>{% block title %}SUAP AEE{% endblock %}</title>
     <style>
         body { font-family: Arial, sans-serif; margin: 0; background: #f5f6f7; color: #222; }
-        header { background: #2f9e41; color: #fff; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; }
+        header { background: #1e6f2d; color: #fff; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; }
         header a { color: #fff; text-decoration: none; font-weight: bold; }
+        header a:focus-visible, .btn:focus-visible, a:focus-visible, button:focus-visible { outline: 3px solid #ffbf47; outline-offset: 2px; }
+        .skip-link { position: absolute; left: -9999px; top: 0; background: #111; color: #fff; padding: 8px 12px; z-index: 1000; }
+        .skip-link:focus { left: 8px; top: 8px; }
         main { max-width: 960px; margin: 24px auto; background: #fff; padding: 24px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
         table { width: 100%; border-collapse: collapse; margin-top: 16px; }
         th, td { border: 1px solid #ddd; padding: 8px 10px; text-align: left; }
         th { background: #f0f0f0; }
-        .btn { display: inline-block; padding: 8px 14px; background: #2f9e41; color: #fff; text-decoration: none; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
-        .btn-sec { background: #666; }
+        .btn { display: inline-block; padding: 8px 14px; background: #1e6f2d; color: #fff; text-decoration: none; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; }
+        .btn-sec { background: #4a4a4a; }
         .msg { padding: 10px 14px; margin-bottom: 16px; border-radius: 4px; background: #e6f4ea; border: 1px solid #2f9e41; color: #1b5e20; }
         .msg-error { background: #fdecea; border-color: #c62828; color: #b71c1c; }
         .btn-danger { background: #c62828; }
@@ -26,17 +29,21 @@
     </style>
 </head>
 <body>
+    <a href="#conteudo-principal" class="skip-link">Pular para o conteúdo principal</a>
     <header>
         <div style="display: flex; align-items: center; gap: 20px;">
             {% if is_docente and not is_equipe_aee and not is_coordenacao_aee %}
                 <a href="{% url 'aee:meus_estudantes' %}">SUAP — Módulo AEE</a>
             {% elif is_coordenacao_aee and not is_equipe_aee %}
-                <a href="{% url 'aee:lista_peis' %}">SUAP — Módulo AEE</a>
+                <a href="{% url 'aee:painel_equipe' %}">SUAP — Módulo AEE</a>
             {% else %}
                 <a href="{% url 'aee:lista_estudantes' %}">SUAP — Módulo AEE</a>
             {% endif %}
             {% if user.is_authenticated %}
-                <nav style="display: flex; gap: 14px; font-size: 14px;">
+                <nav aria-label="Navegação principal" style="display: flex; gap: 14px; font-size: 14px;">
+                    {% if pode_ver_painel %}
+                        <a href="{% url 'aee:painel_equipe' %}">Painel</a>
+                    {% endif %}
                     {% if is_equipe_aee %}
                         <a href="{% url 'aee:lista_estudantes' %}">Estudantes</a>
                     {% endif %}
@@ -59,7 +66,7 @@
             </div>
         {% endif %}
     </header>
-    <main>
+    <main id="conteudo-principal" tabindex="-1">
         {% if messages %}
             {% for message in messages %}
                 <div class="msg {% if message.tags == 'error' %}msg-error{% endif %}">{{ message }}</div>

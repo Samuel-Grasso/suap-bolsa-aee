@@ -26,11 +26,13 @@ from .services import (
     listar_acompanhamentos_para_usuario,
     listar_estudantes,
     listar_estudantes_do_docente,
+    listar_estudantes_painel,
     listar_peis,
     obter_estudante_para_visualizacao,
     pertence_coordenacao_aee,
     pertence_docente,
     pertence_equipe_aee,
+    pode_acessar_painel,
     pode_criar_nova_versao_pei,
     pode_editar_pei,
     pode_ver_observacao_sigilosa,
@@ -92,6 +94,19 @@ def visualizacao_pei_required(view_func):
     return _wrapped_view
 
 
+def painel_aee_required(view_func):
+    @login_required
+    @wraps(view_func)
+    def _wrapped_view(request, *args, **kwargs):
+        if not pode_acessar_painel(request.user):
+            raise PermissionDenied(
+                "Acesso ao painel permitido somente para equipe_aee ou coordenacao_aee."
+            )
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped_view
+
+
 @login_required
 def pos_login(request):
     if pertence_equipe_aee(request.user):
@@ -101,6 +116,16 @@ def pos_login(request):
     if pertence_docente(request.user):
         return redirect("aee:meus_estudantes")
     raise PermissionDenied("Usuário sem perfil de acesso no módulo AEE.")
+
+
+@painel_aee_required
+def painel_equipe(request):
+    estudantes = list(listar_estudantes_painel())
+    contexto = {
+        "estudantes": estudantes,
+        "total_estudantes": len(estudantes),
+    }
+    return render(request, "aee/painel.html", contexto)
 
 
 @equipe_aee_required

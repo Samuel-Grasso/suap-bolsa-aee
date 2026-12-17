@@ -646,3 +646,100 @@ class AcompanhamentoSigiloTestCase(TestCase):
             self.client.get(reverse("aee:pos_login")),
             reverse("aee:meus_estudantes"),
         )
+
+
+class PainelEquipeTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("popular_dados", stdout=StringIO())
+        User = get_user_model()
+        cls.aee1 = User.objects.get(username="aee1")
+        cls.coord1 = User.objects.get(username="coord1")
+        cls.prof1 = User.objects.get(username="prof1")
+        cls.prof2 = User.objects.get(username="prof2")
+        cls.sem_grupo = User.objects.create_user(
+            username="visitante",
+            password="prova123",
+        )
+        cls.ativo_com_acomp_1 = Estudante.objects.get(matricula="20261014040001")
+        cls.ativo_com_acomp_2 = Estudante.objects.get(matricula="20261014040002")
+        cls.ativo_sem_acomp = Estudante.objects.get(matricula="20261014040003")
+        cls.inativo_com_acomp = Estudante.objects.get(matricula="20261014040005")
+
+    def test_so_equipe_e_coordenacao_acessam_painel(self):
+        # Anônimo redireciona para login
+        resp_anon = self.client.get(reverse("aee:painel_equipe"))
+        self.assertEqual(resp_anon.status_code, 302)
+
+        # Equipe e coordenação acessam com 200
+        for usuario in (self.aee1, self.coord1):
+            self.client.force_login(usuario)
+            resp = self.client.get(reverse("aee:painel_equipe"))
+            self.assertEqual(resp.status_code, 200)
+
+        # Docentes e usuário sem grupo recebem 403
+        for usuario in (self.prof1, self.prof2, self.sem_grupo):
+            self.client.force_login(usuario)
+            resp = self.client.get(reverse("aee:painel_equipe"))
+            self.assertEqual(resp.status_code, 403)
+
+    def test_painel_mostra_apenas_estudantes_ativos_com_acompanhamentos(self):
+        hoje = timezone.localdate()
+        # Ativo 1 recebe 2 acompanhamentos (deve aparecer apenas 1 vez)
+        registrar_acompanhamento(
+            estudante=self.ativo_com_acomp_1,
+            data=hoje - timedelta(days=3),
+            orientacao_pedagogica="Orientação 1",
+            autor=self.aee1,
+        )
+        registrar_acompanhamento(
+            estudante=self.ativo_com_acomp_1,
+            data=hoje,
+            orientacao_pedagogica="Orientação 2",
+            autor=self.aee1,
+        )
+        # Inativo recebe acompanhamento (NÃO deve aparecer)
+        registrar_acompanhamento(
+            estudante=self.inativo_com_acomp,
+            data=hoje,
+            orientacao_pedagogica="Orientação de inativo",
+            autor=self.aee1,
+        )
+
+        self.client.force_login(self.aee1)
+        resp = self.client.get(reverse("aee:painel_equipe"))
+        self.assertEqual(resp.status_code, 200)
+
+        estudantes_ctx = list(resp.context["estudantes"])
+        self.assertEqual(estudantes_ctx, [self.ativo_com_acomp_1])
+        self.assertEqual(estudantes_ctx[0].total_acompanhamentos, 2)
+        self.assertEqual(estudantes_ctx[0].ultimo_acompanhamento, hoje)
+
+        self.assertContains(resp, self.ativo_com_acomp_1.nome)
+        self.assertNotContains(resp, self.ativo_sem_acomp.nome)
+        self.assertNotContains(resp, self.inativo_com_acomp.nome)
+
+    def test_painel_sem_queries_n_mais_1(self):
+        hoje = timezone.localdate()
+        registrar_acompanhamento(
+            estudante=self.ativo_com_acomp_1,
+            data=hoje,
+            orientacao_pedagogica="Orientação A",
+            autor=self.aee1,
+        )
+        self.client.force_login(self.aee1)
+        with self.assertNumQueries(6) as ctx_1:
+            resp_1 = self.client.get(reverse("aee:painel_equipe"))
+        self.assertEqual(resp_1.status_code, 200)
+
+        # Adicionando outro estudante com acompanhamento, o número de queries não cresce
+        registrar_acompanhamento(
+            estudante=self.ativo_com_acomp_2,
+            data=hoje,
+            orientacao_pedagogica="Orientação B",
+            autor=self.aee1,
+        )
+        with self.assertNumQueries(len(ctx_1)):
+            resp_2 = self.client.get(reverse("aee:painel_equipe"))
+        self.assertEqual(resp_2.status_code, 200)
+        self.assertEqual(len(resp_2.context["estudantes"]), 2)
