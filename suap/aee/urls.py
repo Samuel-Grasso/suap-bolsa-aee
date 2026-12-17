@@ -12,4 +12,9 @@ urlpatterns = [
         views.editar_estudante,
         name="editar_estudante",
     ),
+    path(
+        "estudantes/<int:pk>/inativar/",
+        views.inativar_estudante_view,
+        name="inativar_estudante",
+    ),
 ]
