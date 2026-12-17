@@ -1,3 +1,441 @@
-from django.test import TestCase
+from io import StringIO
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.management import call_command
+from django.test import TestCase
+from django.urls import reverse
+
+from .models import Estudante, HistoricoPEI, PEI, StatusPEI
+from .services import (
+    aprovar_pei,
+    atualizar_pei,
+    criar_nova_versao_pei,
+    criar_pei,
+    devolver_pei,
+    enviar_pei_para_analise,
+)
+
+
+class CriacaoPEITestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("popular_dados", stdout=StringIO())
+        User = get_user_model()
+        cls.aee1 = User.objects.get(username="aee1")
+        cls.coord1 = User.objects.get(username="coord1")
+        cls.prof1 = User.objects.get(username="prof1")
+        cls.estudante = Estudante.objects.filter(ativo=True).first()
+
+    def test_equipe_cria_pei_rascunho_versao_1_via_view(self):
+        self.client.force_login(self.aee1)
+        response = self.client.post(
+            reverse("aee:cadastrar_pei"),
+            {
+                "estudante": self.estudante.pk,
+                "periodo": "2026.1",
+                "objetivos": "Desenvolver autonomia em sala de aula.",
+                "adaptacoes": "Tempo estendido em avaliações.",
+            },
+        )
+        pei = PEI.objects.get(estudante=self.estudante, periodo="2026.1")
+        self.assertRedirects(response, reverse("aee:detalhe_pei", args=[pei.pk]))
+        self.assertEqual(pei.situacao, StatusPEI.RASCUNHO)
+        self.assertEqual(pei.versao, 1)
+        self.assertEqual(pei.autor, self.aee1)
+
+    def test_segundo_pei_mesmo_estudante_e_periodo_rejeitado_no_form(self):
+        criar_pei(
+            estudante=self.estudante,
+            periodo="2026.1",
+            objetivos="Objetivo inicial",
+            adaptacoes="Adaptação inicial",
+            autor=self.aee1,
+        )
+
+        self.client.force_login(self.aee1)
+        response = self.client.post(
+            reverse("aee:cadastrar_pei"),
+            {
+                "estudante": self.estudante.pk,
+                "periodo": "2026.1",
+                "objetivos": "Outro objetivo",
+                "adaptacoes": "Outra adaptação",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "Já existe um PEI cadastrado para este estudante neste período.",
+        )
+        self.assertEqual(PEI.objects.count(), 1)
+
+    def test_segundo_pei_mesmo_estudante_e_periodo_rejeitado_no_service(self):
+        criar_pei(
+            estudante=self.estudante,
+            periodo="2026.1",
+            objetivos="Objetivo 1",
+            adaptacoes="Adaptação 1",
+            autor=self.aee1,
+        )
+
+        with self.assertRaises(ValidationError):
+            criar_pei(
+                estudante=self.estudante,
+                periodo="2026.1",
+                objetivos="Objetivo 2",
+                adaptacoes="Adaptação 2",
+                autor=self.aee1,
+            )
+
+    def test_mesmo_estudante_em_periodo_diferente_permitido(self):
+        criar_pei(
+            estudante=self.estudante,
+            periodo="2026.1",
+            objetivos="Objetivo 2026.1",
+            adaptacoes="Adaptação 2026.1",
+            autor=self.aee1,
+        )
+        pei_2 = criar_pei(
+            estudante=self.estudante,
+            periodo="2026.2",
+            objetivos="Objetivo 2026.2",
+            adaptacoes="Adaptação 2026.2",
+            autor=self.aee1,
+        )
+        self.assertEqual(pei_2.situacao, StatusPEI.RASCUNHO)
+        self.assertEqual(pei_2.versao, 1)
+        self.assertEqual(PEI.objects.count(), 2)
+
+    def test_usuario_fora_equipe_aee_nao_pode_criar_pei(self):
+        for usuario in (self.coord1, self.prof1):
+            self.client.force_login(usuario)
+            response = self.client.get(reverse("aee:cadastrar_pei"))
+            self.assertEqual(response.status_code, 403)
+
+            with self.assertRaises(PermissionDenied):
+                criar_pei(
+                    estudante=self.estudante,
+                    periodo="2026.1",
+                    objetivos="Objetivo",
+                    adaptacoes="Adaptação",
+                    autor=usuario,
+                )
+
+
+class TramitacaoPEITestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("popular_dados", stdout=StringIO())
+        User = get_user_model()
+        cls.aee1 = User.objects.get(username="aee1")
+        cls.coord1 = User.objects.get(username="coord1")
+        cls.prof1 = User.objects.get(username="prof1")
+        cls.estudante = Estudante.objects.filter(ativo=True).first()
+
+    def setUp(self):
+        self.pei = criar_pei(
+            estudante=self.estudante,
+            periodo="2026.1",
+            objetivos="Objetivos iniciais",
+            adaptacoes="Adaptações iniciais",
+            autor=self.aee1,
+        )
+
+    def test_equipe_envia_rascunho_e_devolvido_para_em_analise(self):
+        self.client.force_login(self.aee1)
+        resp = self.client.post(
+            reverse("aee:enviar_pei_para_analise", args=[self.pei.pk])
+        )
+        self.assertRedirects(resp, reverse("aee:detalhe_pei", args=[self.pei.pk]))
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.EM_ANALISE)
+
+        devolver_pei(self.pei, self.coord1, "Detalhar adaptações avaliativas.")
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.DEVOLVIDO)
+
+        resp2 = self.client.post(
+            reverse("aee:enviar_pei_para_analise", args=[self.pei.pk])
+        )
+        self.assertRedirects(resp2, reverse("aee:detalhe_pei", args=[self.pei.pk]))
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.EM_ANALISE)
+
+    def test_so_equipe_envia_para_analise(self):
+        for usuario in (self.coord1, self.prof1):
+            self.client.force_login(usuario)
+            resp = self.client.post(
+                reverse("aee:enviar_pei_para_analise", args=[self.pei.pk])
+            )
+            self.assertEqual(resp.status_code, 403)
+            with self.assertRaises(PermissionDenied):
+                enviar_pei_para_analise(self.pei, usuario)
+
+    def test_coordenacao_aprova_pei_em_analise(self):
+        enviar_pei_para_analise(self.pei, self.aee1)
+
+        self.client.force_login(self.coord1)
+        resp = self.client.post(reverse("aee:aprovar_pei", args=[self.pei.pk]))
+        self.assertRedirects(resp, reverse("aee:detalhe_pei", args=[self.pei.pk]))
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.APROVADO)
+
+    def test_coordenacao_devolve_pei_em_analise_com_justificativa(self):
+        enviar_pei_para_analise(self.pei, self.aee1)
+
+        self.client.force_login(self.coord1)
+        resp = self.client.post(
+            reverse("aee:devolver_pei", args=[self.pei.pk]),
+            {"justificativa": "Faltou especificar os recursos de acessibilidade."},
+        )
+        self.assertRedirects(resp, reverse("aee:detalhe_pei", args=[self.pei.pk]))
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.DEVOLVIDO)
+
+        ultimo_historico = HistoricoPEI.objects.filter(pei=self.pei).first()
+        self.assertEqual(ultimo_historico.situacao_anterior, StatusPEI.EM_ANALISE)
+        self.assertEqual(ultimo_historico.situacao_nova, StatusPEI.DEVOLVIDO)
+        self.assertEqual(ultimo_historico.usuario, self.coord1)
+        self.assertIsNotNone(ultimo_historico.data_hora)
+        self.assertEqual(
+            ultimo_historico.justificativa,
+            "Faltou especificar os recursos de acessibilidade.",
+        )
+
+    def test_devolucao_sem_justificativa_rejeitada(self):
+        enviar_pei_para_analise(self.pei, self.aee1)
+
+        self.client.force_login(self.coord1)
+        resp = self.client.post(
+            reverse("aee:devolver_pei", args=[self.pei.pk]),
+            {"justificativa": "   "},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(
+            resp,
+            "A justificativa é obrigatória para devolver o PEI.",
+        )
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.EM_ANALISE)
+
+        with self.assertRaises(ValidationError):
+            devolver_pei(self.pei, self.coord1, "")
+
+    def test_so_coordenacao_aprova_ou_devolve(self):
+        enviar_pei_para_analise(self.pei, self.aee1)
+
+        for usuario in (self.aee1, self.prof1):
+            self.client.force_login(usuario)
+            self.assertEqual(
+                self.client.post(
+                    reverse("aee:aprovar_pei", args=[self.pei.pk])
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    reverse("aee:devolver_pei", args=[self.pei.pk]),
+                    {"justificativa": "Teste"},
+                ).status_code,
+                403,
+            )
+            with self.assertRaises(PermissionDenied):
+                aprovar_pei(self.pei, usuario)
+            with self.assertRaises(PermissionDenied):
+                devolver_pei(self.pei, usuario, "Teste")
+
+    def test_requisicoes_get_nao_alteram_situacao_nem_criam_versao(self):
+        self.client.force_login(self.aee1)
+        resp = self.client.get(
+            reverse("aee:enviar_pei_para_analise", args=[self.pei.pk])
+        )
+        self.assertEqual(resp.status_code, 405)
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.RASCUNHO)
+        self.assertEqual(HistoricoPEI.objects.count(), 0)
+
+        enviar_pei_para_analise(self.pei, self.aee1)
+        self.client.force_login(self.coord1)
+        self.assertEqual(
+            self.client.get(
+                reverse("aee:aprovar_pei", args=[self.pei.pk])
+            ).status_code,
+            405,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("aee:devolver_pei", args=[self.pei.pk])
+            ).status_code,
+            405,
+        )
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.EM_ANALISE)
+        self.assertEqual(HistoricoPEI.objects.count(), 1)
+
+        aprovar_pei(self.pei, self.coord1)
+        self.client.force_login(self.aee1)
+        self.assertEqual(
+            self.client.get(
+                reverse("aee:nova_versao_pei", args=[self.pei.pk])
+            ).status_code,
+            405,
+        )
+        self.assertEqual(PEI.objects.count(), 1)
+
+    def test_transicoes_invalidas_recusadas_mesmo_por_requisicao_direta(self):
+        # Coordenação tentando aprovar ou devolver RASCUNHO via POST direto
+        self.client.force_login(self.coord1)
+        resp_aprovar = self.client.post(
+            reverse("aee:aprovar_pei", args=[self.pei.pk])
+        )
+        self.assertEqual(resp_aprovar.status_code, 400)
+
+        resp_devolver = self.client.post(
+            reverse("aee:devolver_pei", args=[self.pei.pk]),
+            {"justificativa": "Tentativa direta"},
+        )
+        self.assertEqual(resp_devolver.status_code, 400)
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.RASCUNHO)
+        self.assertEqual(HistoricoPEI.objects.count(), 0)
+
+        # Equipe tentando reenviar EM_ANALISE e APROVADO via POST direto
+        enviar_pei_para_analise(self.pei, self.aee1)
+        self.client.force_login(self.aee1)
+        resp_reenvio = self.client.post(
+            reverse("aee:enviar_pei_para_analise", args=[self.pei.pk])
+        )
+        self.assertEqual(resp_reenvio.status_code, 400)
+        self.assertEqual(HistoricoPEI.objects.count(), 1)
+
+        aprovar_pei(self.pei, self.coord1)
+        resp_reenvio_aprovado = self.client.post(
+            reverse("aee:enviar_pei_para_analise", args=[self.pei.pk])
+        )
+        self.assertEqual(resp_reenvio_aprovado.status_code, 400)
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.APROVADO)
+        self.assertEqual(HistoricoPEI.objects.count(), 2)
+
+    def test_cada_transicao_registra_historico_completo(self):
+        enviar_pei_para_analise(self.pei, self.aee1)
+        devolver_pei(self.pei, self.coord1, "Ajustar metas.")
+        enviar_pei_para_analise(self.pei, self.aee1)
+        aprovar_pei(self.pei, self.coord1)
+
+        registros = list(
+            HistoricoPEI.objects.filter(pei=self.pei).order_by("id")
+        )
+        self.assertEqual(len(registros), 4)
+
+        esperado = [
+            (StatusPEI.RASCUNHO, StatusPEI.EM_ANALISE, self.aee1, ""),
+            (StatusPEI.EM_ANALISE, StatusPEI.DEVOLVIDO, self.coord1, "Ajustar metas."),
+            (StatusPEI.DEVOLVIDO, StatusPEI.EM_ANALISE, self.aee1, ""),
+            (StatusPEI.EM_ANALISE, StatusPEI.APROVADO, self.coord1, ""),
+        ]
+        for reg, (ant, nova, user, just) in zip(registros, esperado):
+            self.assertEqual(reg.situacao_anterior, ant)
+            self.assertEqual(reg.situacao_nova, nova)
+            self.assertEqual(reg.usuario, user)
+            self.assertEqual(reg.justificativa, just)
+            self.assertIsNotNone(reg.data_hora)
+
+    def test_pei_aprovado_nao_pode_ser_editado(self):
+        # Em RASCUNHO pode editar
+        self.client.force_login(self.aee1)
+        resp_ok = self.client.post(
+            reverse("aee:editar_pei", args=[self.pei.pk]),
+            {
+                "objetivos": "Objetivos revisados no rascunho",
+                "adaptacoes": "Adaptações revisadas no rascunho",
+            },
+        )
+        self.assertRedirects(resp_ok, reverse("aee:detalhe_pei", args=[self.pei.pk]))
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.objetivos, "Objetivos revisados no rascunho")
+
+        # Após APROVADO não pode editar (nem GET, nem POST, nem service)
+        enviar_pei_para_analise(self.pei, self.aee1)
+        aprovar_pei(self.pei, self.coord1)
+
+        resp_get = self.client.get(reverse("aee:editar_pei", args=[self.pei.pk]))
+        self.assertEqual(resp_get.status_code, 400)
+
+        resp_post = self.client.post(
+            reverse("aee:editar_pei", args=[self.pei.pk]),
+            {
+                "objetivos": "Tentativa indevida",
+                "adaptacoes": "Tentativa indevida",
+            },
+        )
+        self.assertEqual(resp_post.status_code, 400)
+
+        with self.assertRaises(ValidationError):
+            atualizar_pei(
+                self.pei,
+                objetivos="Tentativa via service",
+                adaptacoes="Tentativa via service",
+                usuario=self.aee1,
+            )
+
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.objetivos, "Objetivos revisados no rascunho")
+
+    def test_nova_versao_cria_rascunho_seguinte_e_preserva_anterior(self):
+        # Antes de aprovar, nova versão é recusada
+        self.client.force_login(self.aee1)
+        resp_antes = self.client.post(
+            reverse("aee:nova_versao_pei", args=[self.pei.pk])
+        )
+        self.assertEqual(resp_antes.status_code, 400)
+        self.assertEqual(PEI.objects.count(), 1)
+
+        # Aprova v1
+        enviar_pei_para_analise(self.pei, self.aee1)
+        aprovar_pei(self.pei, self.coord1)
+
+        # Perfil fora de equipe_aee recebe 403
+        self.client.force_login(self.coord1)
+        self.assertEqual(
+            self.client.post(
+                reverse("aee:nova_versao_pei", args=[self.pei.pk])
+            ).status_code,
+            403,
+        )
+
+        # Equipe cria nova versão (v2)
+        self.client.force_login(self.aee1)
+        resp_nv = self.client.post(
+            reverse("aee:nova_versao_pei", args=[self.pei.pk])
+        )
+        nova = PEI.objects.get(
+            estudante=self.estudante,
+            periodo="2026.1",
+            versao=2,
+        )
+        self.assertRedirects(resp_nv, reverse("aee:detalhe_pei", args=[nova.pk]))
+        self.assertEqual(nova.situacao, StatusPEI.RASCUNHO)
+        self.assertEqual(nova.versao, 2)
+        self.assertEqual(nova.objetivos, self.pei.objetivos)
+        self.assertEqual(nova.adaptacoes, self.pei.adaptacoes)
+
+        # Versão anterior permanece preservada e aprovada
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.situacao, StatusPEI.APROVADO)
+        self.assertEqual(self.pei.versao, 1)
+
+        # Editar a v2 não altera a v1
+        atualizar_pei(
+            nova,
+            objetivos="Novos objetivos v2",
+            adaptacoes="Novas adaptações v2",
+            usuario=self.aee1,
+        )
+        self.pei.refresh_from_db()
+        self.assertEqual(self.pei.objetivos, "Objetivos iniciais")
+
+        # Clicar "Nova versão" de novo na v1 enquanto v2 existe é recusado
+        with self.assertRaises(ValidationError):
+            criar_nova_versao_pei(self.pei, self.aee1)

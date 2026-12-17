@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}PEI {{ pei.estudante.nome }} ({{ pei.periodo }}) — SUAP AEE{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center;">
+    <h1 style="margin: 0;">PEI — {{ pei.estudante.nome }}</h1>
+    <a href="{% url 'aee:lista_peis' %}" class="btn btn-sec">Voltar para PEIs</a>
+</div>
+
+<div style="margin-top: 16px; padding: 14px; background: #f8f9fa; border: 1px solid #ddd; border-radius: 4px;">
+    <p><strong>Matrícula:</strong> {{ pei.estudante.matricula }}</p>
+    <p><strong>Período:</strong> {{ pei.periodo }}</p>
+    <p><strong>Situação:</strong> {{ pei.get_situacao_display }}</p>
+    <p><strong>Versão:</strong> v{{ pei.versao }}</p>
+    <p><strong>Autor:</strong> {{ pei.autor.username }}</p>
+    <p><strong>Objetivos:</strong><br>{{ pei.objetivos|linebreaksbr }}</p>
+    <p><strong>Adaptações:</strong><br>{{ pei.adaptacoes|linebreaksbr }}</p>
+</div>
+
+<div style="margin-top: 20px; display: flex; gap: 10px; flex-wrap: wrap;">
+    {% if pode_editar %}
+        <a href="{% url 'aee:editar_pei' pei.pk %}" class="btn btn-sec">Editar PEI</a>
+    {% endif %}
+
+    {% if pode_enviar_analise %}
+        <form method="post" action="{% url 'aee:enviar_pei_para_analise' pei.pk %}" style="margin: 0;">
+            {% csrf_token %}
+            <button type="submit" class="btn">Enviar para análise</button>
+        </form>
+    {% endif %}
+
+    {% if pode_criar_nova_versao %}
+        <form method="post" action="{% url 'aee:nova_versao_pei' pei.pk %}" style="margin: 0;">
+            {% csrf_token %}
+            <button type="submit" class="btn">Nova versão</button>
+        </form>
+    {% endif %}
+</div>
+
+{% if pode_analisar %}
+    <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #ddd;">
+        <h2>Análise da Coordenação</h2>
+
+        <form method="post" action="{% url 'aee:aprovar_pei' pei.pk %}" style="margin-bottom: 20px;">
+            {% csrf_token %}
+            <button type="submit" class="btn">Aprovar PEI</button>
+        </form>
+
+        <form method="post" action="{% url 'aee:devolver_pei' pei.pk %}">
+            {% csrf_token %}
+            {% if devolver_form.non_field_errors %}
+                <div class="errorlist">{{ devolver_form.non_field_errors }}</div>
+            {% endif %}
+            <div class="field">
+                <label for="{{ devolver_form.justificativa.id_for_label }}">{{ devolver_form.justificativa.label }}</label>
+                {{ devolver_form.justificativa }}
+                {{ devolver_form.justificativa.errors }}
+            </div>
+            <button type="submit" class="btn btn-danger">Devolver PEI</button>
+        </form>
+    </div>
+{% endif %}
+
+<div style="margin-top: 28px;">
+    <h2>Histórico de Tramitação</h2>
+    {% if historico %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Quando</th>
+                    <th>De</th>
+                    <th>Para</th>
+                    <th>Quem</th>
+                    <th>Justificativa</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in historico %}
+                    <tr>
+                        <td>{{ item.data_hora|date:"d/m/Y H:i:s" }}</td>
+                        <td>{{ item.get_situacao_anterior_display|default:"—" }}</td>
+                        <td>{{ item.get_situacao_nova_display }}</td>
+                        <td>{{ item.usuario.username }}</td>
+                        <td>{{ item.justificativa|default:"—" }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p>Nenhuma transição registrada ainda.</p>
+    {% endif %}
+</div>
+{% endblock %}

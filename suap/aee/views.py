@@ -2,17 +2,28 @@ from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from .forms import EstudanteForm
-from .models import Estudante, NecessidadeEspecifica
+from .forms import DevolverPEIForm, EstudanteForm, PEIEditForm, PEIForm
+from .models import Estudante, NecessidadeEspecifica, PEI, StatusPEI
 from .services import (
+    aprovar_pei,
+    atualizar_pei,
+    criar_nova_versao_pei,
+    criar_pei,
+    devolver_pei,
+    enviar_pei_para_analise,
     inativar_estudante,
     listar_estudantes,
+    listar_peis,
+    pertence_coordenacao_aee,
     pertence_equipe_aee,
+    pode_criar_nova_versao_pei,
+    pode_editar_pei,
+    pode_visualizar_peis,
     salvar_estudante,
 )
 
@@ -24,6 +35,32 @@ def equipe_aee_required(view_func):
         if not pertence_equipe_aee(request.user):
             raise PermissionDenied(
                 "Acesso permitido somente para usuários do grupo equipe_aee."
+            )
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped_view
+
+
+def coordenacao_aee_required(view_func):
+    @login_required
+    @wraps(view_func)
+    def _wrapped_view(request, *args, **kwargs):
+        if not pertence_coordenacao_aee(request.user):
+            raise PermissionDenied(
+                "Acesso permitido somente para usuários do grupo coordenacao_aee."
+            )
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped_view
+
+
+def visualizacao_pei_required(view_func):
+    @login_required
+    @wraps(view_func)
+    def _wrapped_view(request, *args, **kwargs):
+        if not pode_visualizar_peis(request.user):
+            raise PermissionDenied(
+                "Acesso permitido somente para equipe_aee ou coordenacao_aee."
             )
         return view_func(request, *args, **kwargs)
 
@@ -114,3 +151,245 @@ def inativar_estudante_view(request, pk):
         f"Estudante '{estudante.nome}' inativado com sucesso.",
     )
     return redirect("aee:lista_estudantes")
+
+
+@visualizacao_pei_required
+def lista_peis(request):
+    peis = listar_peis()
+    contexto = {
+        "peis": peis,
+        "pode_criar_pei": pertence_equipe_aee(request.user),
+    }
+    return render(request, "aee/pei_list.html", contexto)
+
+
+@equipe_aee_required
+def cadastrar_pei(request):
+    if request.method == "POST":
+        form = PEIForm(request.POST)
+        if form.is_valid():
+            try:
+                pei = criar_pei(
+                    estudante=form.cleaned_data["estudante"],
+                    periodo=form.cleaned_data["periodo"],
+                    objetivos=form.cleaned_data["objetivos"],
+                    adaptacoes=form.cleaned_data["adaptacoes"],
+                    autor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc)
+            else:
+                messages.success(
+                    request,
+                    f"PEI de '{pei.estudante.nome}' ({pei.periodo}) criado em Rascunho (v{pei.versao}).",
+                )
+                return redirect("aee:detalhe_pei", pk=pei.pk)
+    else:
+        form = PEIForm()
+
+    return render(
+        request,
+        "aee/pei_form.html",
+        {
+            "form": form,
+            "titulo": "Elaborar Novo PEI",
+            "cancelar_url": "aee:lista_peis",
+        },
+    )
+
+
+def _contexto_detalhe_pei(request, pei, devolver_form=None):
+    return {
+        "pei": pei,
+        "historico": pei.historico.select_related("usuario").all(),
+        "pode_editar": pode_editar_pei(pei, request.user),
+        "pode_criar_nova_versao": pode_criar_nova_versao_pei(pei, request.user),
+        "pode_enviar_analise": (
+            pertence_equipe_aee(request.user)
+            and pei.situacao in (StatusPEI.RASCUNHO, StatusPEI.DEVOLVIDO)
+        ),
+        "pode_analisar": (
+            pertence_coordenacao_aee(request.user)
+            and pei.situacao == StatusPEI.EM_ANALISE
+        ),
+        "devolver_form": devolver_form or DevolverPEIForm(),
+    }
+
+
+@visualizacao_pei_required
+def detalhe_pei(request, pk):
+    pei = get_object_or_404(
+        PEI.objects.select_related("estudante", "autor"),
+        pk=pk,
+    )
+    return render(
+        request,
+        "aee/pei_detail.html",
+        _contexto_detalhe_pei(request, pei),
+    )
+
+
+@equipe_aee_required
+def editar_pei(request, pk):
+    pei = get_object_or_404(
+        PEI.objects.select_related("estudante", "autor"),
+        pk=pk,
+    )
+
+    if not pode_editar_pei(pei, request.user):
+        mensagem = (
+            "PEI aprovado não pode ser editado. Utilize a ação 'Nova versão'."
+            if pei.situacao == StatusPEI.APROVADO
+            else "Somente PEIs em Rascunho ou Devolvido podem ser editados."
+        )
+        messages.error(request, mensagem)
+        return render(
+            request,
+            "aee/pei_detail.html",
+            _contexto_detalhe_pei(request, pei),
+            status=400,
+        )
+
+    if request.method == "POST":
+        form = PEIEditForm(request.POST, instance=pei)
+        if form.is_valid():
+            try:
+                atualizar_pei(
+                    pei,
+                    objetivos=form.cleaned_data["objetivos"],
+                    adaptacoes=form.cleaned_data["adaptacoes"],
+                    usuario=request.user,
+                )
+            except ValidationError as exc:
+                messages.error(request, exc.messages[0])
+                return render(
+                    request,
+                    "aee/pei_detail.html",
+                    _contexto_detalhe_pei(request, pei),
+                    status=400,
+                )
+            messages.success(request, "PEI atualizado com sucesso.")
+            return redirect("aee:detalhe_pei", pk=pei.pk)
+    else:
+        form = PEIEditForm(instance=pei)
+
+    return render(
+        request,
+        "aee/pei_form.html",
+        {
+            "form": form,
+            "pei": pei,
+            "titulo": f"Editar PEI — {pei.estudante.nome} ({pei.periodo} v{pei.versao})",
+        },
+    )
+
+
+@equipe_aee_required
+@require_POST
+def nova_versao_pei_view(request, pk):
+    pei = get_object_or_404(
+        PEI.objects.select_related("estudante", "autor"),
+        pk=pk,
+    )
+    try:
+        nova_versao = criar_nova_versao_pei(pei, request.user)
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return render(
+            request,
+            "aee/pei_detail.html",
+            _contexto_detalhe_pei(request, pei),
+            status=400,
+        )
+
+    messages.success(
+        request,
+        f"Nova versão (v{nova_versao.versao}) criada em Rascunho. A versão anterior (v{pei.versao}) foi preservada.",
+    )
+    return redirect("aee:detalhe_pei", pk=nova_versao.pk)
+
+
+@equipe_aee_required
+@require_POST
+def enviar_pei_para_analise_view(request, pk):
+    pei = get_object_or_404(
+        PEI.objects.select_related("estudante", "autor"),
+        pk=pk,
+    )
+    try:
+        enviar_pei_para_analise(pei, request.user)
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return render(
+            request,
+            "aee/pei_detail.html",
+            _contexto_detalhe_pei(request, pei),
+            status=400,
+        )
+
+    messages.success(request, "PEI enviado para análise com sucesso.")
+    return redirect("aee:detalhe_pei", pk=pei.pk)
+
+
+@coordenacao_aee_required
+@require_POST
+def aprovar_pei_view(request, pk):
+    pei = get_object_or_404(
+        PEI.objects.select_related("estudante", "autor"),
+        pk=pk,
+    )
+    try:
+        aprovar_pei(pei, request.user)
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return render(
+            request,
+            "aee/pei_detail.html",
+            _contexto_detalhe_pei(request, pei),
+            status=400,
+        )
+
+    messages.success(request, "PEI aprovado com sucesso.")
+    return redirect("aee:detalhe_pei", pk=pei.pk)
+
+
+@coordenacao_aee_required
+@require_POST
+def devolver_pei_view(request, pk):
+    pei = get_object_or_404(
+        PEI.objects.select_related("estudante", "autor"),
+        pk=pk,
+    )
+    if pei.situacao != StatusPEI.EM_ANALISE:
+        messages.error(request, "Somente PEIs Em análise podem ser devolvidos.")
+        return render(
+            request,
+            "aee/pei_detail.html",
+            _contexto_detalhe_pei(request, pei),
+            status=400,
+        )
+
+    form = DevolverPEIForm(request.POST)
+    if form.is_valid():
+        try:
+            devolver_pei(
+                pei,
+                request.user,
+                justificativa=form.cleaned_data["justificativa"],
+            )
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
+            return render(
+                request,
+                "aee/pei_detail.html",
+                _contexto_detalhe_pei(request, pei, devolver_form=form),
+                status=400,
+            )
+        messages.success(request, "PEI devolvido para ajustes com sucesso.")
+        return redirect("aee:detalhe_pei", pk=pei.pk)
+
+    return render(
+        request,
+        "aee/pei_detail.html",
+        _contexto_detalhe_pei(request, pei, devolver_form=form),
+    )
